@@ -3,6 +3,8 @@ import os
 import re
 import requests
 from google import genai
+from google.genai import types
+from PIL import Image, ImageDraw, ImageFont
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 LINKEDIN_ACCESS_TOKEN = os.environ["LINKEDIN_ACCESS_TOKEN"]
@@ -18,10 +20,21 @@ def get_person_urn() -> str:
     return f"urn:li:person:{res.json()['sub']}"
 
 
+def load_font(size: int, bold: bool = False):
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+        if bold
+        else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "arialbd.ttf" if bold else "arial.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size=size)
+    return ImageFont.load_default()
+
+
 def generate_billing_content() -> dict:
     client = genai.Client(api_key=GEMINI_API_KEY)
-    
-    # Let's generate a highly valuable post first
     prompt = """
 You are a Medical and Dental Revenue Cycle Management (RCM) educator.
 Generate one practical, high-value educational LinkedIn post about medical or dental billing theory
@@ -31,63 +44,77 @@ eligibility verification, timely filing, or patient balance transparency).
 Return ONLY valid JSON with these exact keys:
 - "topic": The exact specific billing/RCM topic (e.g., "Coordination of Benefits")
 - "linkedin_post": engaging LinkedIn post text (120-200 words, clear formatting, 3-5 relevant hashtags at the end)
-- "detailed_visual_prompt": A highly detailed prompt for an image generator to create a stunning,
-  intricate, professional infographic/reference poster about this topic. Detail the visual sections, text labels, charts,
-  workflows, and mention brand placement for "Muhammad Asif" (Revenue Cycle Educator | RCM Specialist) at the bottom.
+- "detailed_visual_prompt": A highly detailed prompt for an image generator to create a clean,
+  structured, high-contrast educational diagram/infographic about this topic with clear labels,
+  workflow steps or comparison boxes, and clean typography.
 """
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-    )
-    raw = (response.text or "").strip()
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL).strip()
-    return json.loads(raw)
+    for model_name in ("gemini-3.5-flash-lite", "gemini-3.8-flash"):
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+            )
+            raw = (response.text or "").strip()
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL).strip()
+            return json.loads(raw)
+        except Exception:
+            if model_name == "gemini-3.8-flash":
+                raise
+
+
+def _fallback_diagram(topic_prompt: str, output_path: str) -> str:
+    img = Image.new("RGB", (1200, 628), color=(15, 23, 42))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 0, 1200, 12], fill=(20, 184, 166))
+    title_font = load_font(38, bold=True)
+    body_font = load_font(22, bold=False)
+    draw.text((70, 60), "RCM & BILLING DIAGRAM", fill=(20, 184, 166), font=body_font)
+    draw.text((70, 105), "Medical & Dental Revenue Cycle Workflow", fill=(248, 250, 252), font=title_font)
+
+    steps = ["1. Eligibility & COB", "2. Coding & Scrubbing", "3. Claim Submission", "4. ERA / 835 & Denials"]
+    box_w = 240
+    gap = 30
+    for idx, step in enumerate(steps):
+        x1 = 70 + idx * (box_w + gap)
+        x2 = x1 + box_w
+        draw.rounded_rectangle([x1, 220, x2, 420], radius=16, fill=(30, 41, 59), outline=(20, 184, 166), width=3)
+        draw.text((x1 + 20, 295), step, fill=(248, 250, 252), font=body_font)
+
+    draw.text((70, 510), topic_prompt[:110], fill=(148, 163, 184), font=body_font)
+    img.save(output_path, format="PNG")
+    return output_path
 
 
 def create_beautiful_image(visual_prompt: str, output_path: str = "billing_diagram.png") -> str:
-    # Use Gemini's imaging capabilities to design a professional RCM info-diagram
     client = genai.Client(api_key=GEMINI_API_KEY)
-    
-    # Augment the prompt to force the gorgeous multi-grid/flow style in the target aesthetic
     enhanced_prompt = f"""
-An educational, highly detailed and professional info-graphic reference guide image about {visual_prompt}. 
-Organized into multiple structured, color-coded grid sections with dark navy, bright yellow, and teal accents.
-Top title block reads "MEDICAL BILLING & CODING" with a custom subtitle matching the topic and the year "2026".
-The body of the infographic must be filled with informative text, tables, lists, and flow workflow diagrams 
-(like a 1-to-11 chronological step life cycle or Revenue Cycle Workflow diagrams with rich visual icons).
+Create a sharp, clean, well-organized educational infographic and diagram for Medical & Dental RCM:
+{visual_prompt}
 
-Include diverse visual elements like accurate icons, list bullet points, check-lists, and grids detailing:
-- Commonly Billed codes/terms with descriptions.
-- Workflow breakdown with step arrows.
-- Top Payer guides with tiny visual badges.
-- Pro Tips & checklists.
-
-At the bottom, include a prominent dark-blue branding footer reading "MUHAMMAD ASIF" in large bold yellow, 
-accompanied by "Revenue Cycle Educator | RCM & Denials Specialist" on the left, 
-and "Smart Billing. Stronger Revenue." along with tiny contact icons and placeholder text 
-"muhammad-asif-medicalbiller.com", "asif.billing@gmail.com", "linkedin.com/in/MuhammadAsif", "@MAsifBiller" 
-and a "Stay Informed. Grow Your Revenue!" banner with an info icon on the right.
-
-The overall image must look exceptionally sharp, complex, busy, informative, and indistinguishable 
-from a high-quality professional printed reference guide poster or reference chart.
+Design guidelines:
+- Dark navy and slate background (#0F172A / #1E293B) with teal (#14B8A6) and warm gold/amber accents.
+- Structured multi-box diagram or workflow chart with arrows, clear headings, and concise bullet points.
+- Crisp, legible English text and clean icons; avoid tiny unreadable clutter or overlapping text.
+- Include a subtle footer credit: "Muhammad Asif | RCM & Billing Educator".
 """
-    # Generating the image via the Imagen models
-    result = client.models.generate_images(
-        model="imagen-3.0-generate-002",
-        prompt=enhanced_prompt,
-        config=dict(
-            number_of_images=1,
-            output_mime_type="image/png",
-            aspect_ratio="4:3"
-        )
-    )
-    
-    # Save image
-    for generated_image in result.generated_images:
-        generated_image.image.save(output_path)
-        break
-        
-    return output_path
+    for img_model in ("gemini-3.1-flash-lite-image", "gemini-3.1-flash-image"):
+        try:
+            response = client.models.generate_content(
+                model=img_model,
+                contents=enhanced_prompt,
+                config=types.GenerateContentConfig(
+                    response_modalities=["IMAGE"],
+                ),
+            )
+            for part in response.parts:
+                if getattr(part, "inline_data", None) and part.inline_data.data:
+                    with open(output_path, "wb") as f:
+                        f.write(part.inline_data.data)
+                    return output_path
+        except Exception:
+            continue
+
+    return _fallback_diagram(visual_prompt, output_path)
 
 
 def publish_to_linkedin(image_path: str, post_text: str) -> None:
