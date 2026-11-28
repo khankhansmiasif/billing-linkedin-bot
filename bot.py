@@ -34,26 +34,51 @@ def load_font(size: int, bold: bool = False):
     return ImageFont.load_default()
 
 
+def _text_width(draw: ImageDraw.Draw, text: str, font) -> int:
+    bbox = draw.textbbox((0, 0), text, font=font)
+    return bbox[2] - bbox[0]
+
+
+def _wrap_to_width(draw: ImageDraw.Draw, text: str, font, max_width: int) -> list[str]:
+    words = (text or "").split()
+    if not words:
+        return []
+    lines = []
+    current = words[0]
+    for word in words[1:]:
+        candidate = f"{current} {word}"
+        if _text_width(draw, candidate, font) <= max_width:
+            current = candidate
+        else:
+            lines.append(current)
+            current = word
+    lines.append(current)
+    return lines
+
+
 def generate_billing_content() -> dict:
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = """
-You are a senior Medical and Dental Revenue Cycle Management (RCM) educator and architect.
-Generate one deeply practical, high-value educational LinkedIn post on a specific RCM topic
-(such as Coordination of Benefits, Clean Claim Scrubbing, ERA/835 Posting & CARC/RARC Denials,
-Eligibility & Benefit Breakdowns, Timely Filing & Appeals, or Patient Responsibility Transparency).
+You are a senior Medical and Dental Revenue Cycle Management (RCM) educator.
+Generate one practical, high-value educational LinkedIn post about medical or dental billing
+(such as Coordination of Benefits, Dental Tooth Charting & CDT Coding, ANSI 835 / ERA Posting,
+Claim Scrubbing & 837/5010 Files, CARC/RARC Denial Management, Eligibility Verification,
+Timely Filing, or Patient Ledger & EOB Reconciliation).
 
 Return ONLY valid JSON with these exact keys:
 - "topic": concise topic title (max 6 words)
 - "subtitle": sharp subheadline (max 9 words)
+- "domain": either "dental" or "medical_era" or "rcm_flow"
 - "workflow_steps": array of 5 objects, each with:
     - "step": short stage title (max 3 words)
-    - "detail": concise technical action (max 8 words)
-- "reference_rows": array of 5 strings formatted as "CODE / TERM — Concise meaning or rule" (max 9 words each)
-- "denial_traps": array of 4 concise denial/pitfall bullets (max 8 words each)
-- "pro_tip": one crisp takeaway sentence (max 14 words)
-- "linkedin_post": engaging LinkedIn post text (130-200 words, scannable spacing, 3-5 hashtags at the end)
-- "visual_prompt": detailed prompt describing a crisp, information-rich RCM reference infographic
-  and workflow diagram with dark navy, teal, and gold accents for "Muhammad Asif | RCM Specialist".
+    - "detail": concise technical action (max 7 words)
+- "reference_rows": array of 5 strings formatted as "CODE / TERM — Short rule" (max 8 words each)
+- "denial_traps": array of 4 concise denial/pitfall bullets (max 7 words each)
+- "pro_tip": one crisp takeaway sentence (max 12 words)
+- "linkedin_post": engaging LinkedIn post text (130-200 words, clear line breaks, 3-5 hashtags at the end)
+- "visual_prompt": detailed prompt for a clean, sharp educational diagram/infographic with
+  clear labels, visual diagrams (such as tooth numbering diagram, 835 ERA file flow, or claim
+  lifecycle diagram), and credit "Muhammad Asif | Medical & Dental RCM Educator".
 """
     for model_name in ("gemini-3.5-flash-lite", "gemini-3.8-flash"):
         try:
@@ -71,18 +96,99 @@ Return ONLY valid JSON with these exact keys:
 
 
 def _draw_arrow_down(draw: ImageDraw.Draw, x: int, y1: int, y2: int, color):
-    draw.line([(x, y1), (x, y2)], fill=color, width=3)
-    draw.polygon([(x - 6, y2 - 8), (x + 6, y2 - 8), (x, y2 + 2)], fill=color)
+    if y2 <= y1 + 8:
+        return
+    draw.line([(x, y1), (x, y2 - 6)], fill=color, width=3)
+    draw.polygon([(x - 6, y2 - 8), (x + 6, y2 - 8), (x, y2)], fill=color)
+
+
+def _draw_arrow_right(draw: ImageDraw.Draw, x1: int, x2: int, y: int, color):
+    if x2 <= x1 + 8:
+        return
+    draw.line([(x1, y), (x2 - 6, y)], fill=color, width=3)
+    draw.polygon([(x2 - 8, y - 6), (x2 - 8, y + 6), (x2, y)], fill=color)
+
+
+def _draw_tooth_diagram(draw: ImageDraw.Draw, x1: int, y1: int, x2: int, y2: int, teal, gold, white, muted):
+    """Draws a clean Universal 4-quadrant dental arch diagram inside the given box."""
+    draw.rounded_rectangle([x1, y1, x2, y2], radius=12, fill=(13, 21, 38), outline=(42, 62, 96), width=2)
+    lbl_f = load_font(14, bold=True)
+    num_f = load_font(13, bold=True)
+
+    draw.text((x1 + 16, y1 + 12), "UNIVERSAL TOOTH ARCH & QUADRANTS (1–32)", fill=gold, font=lbl_f)
+
+    # Crosshair axes dividing Q1, Q2, Q3, Q4
+    mid_x = (x1 + x2) // 2
+    mid_y = y1 + 115
+    draw.line([(x1 + 24, mid_y), (x2 - 24, mid_y)], fill=(51, 71, 108), width=2)
+    draw.line([(mid_x, y1 + 42), (mid_x, y2 - 18)], fill=(51, 71, 108), width=2)
+
+    quadrants = [
+        ("Q1: UR (1–8)", x1 + 24, y1 + 44, list(range(1, 9)), teal),
+        ("Q2: UL (9–16)", mid_x + 18, y1 + 44, list(range(9, 17)), teal),
+        ("Q3: LL (17–24)", mid_x + 18, mid_y + 12, list(range(17, 25)), gold),
+        ("Q4: LR (25–32)", x1 + 24, mid_y + 12, list(range(25, 33)), gold),
+    ]
+
+    for q_label, qx, qy, teeth, col in quadrants:
+        draw.text((qx, qy), q_label, fill=muted, font=num_f)
+        ty = qy + 22
+        box_size = 28
+        gap = 5
+        for idx, t_num in enumerate(teeth):
+            tx = qx + idx * (box_size + gap)
+            draw.rounded_rectangle([tx, ty, tx + box_size, ty + 32], radius=6, fill=(24, 38, 64), outline=col, width=2)
+            label = str(t_num)
+            tw = _text_width(draw, label, num_f)
+            draw.text((tx + (box_size - tw) // 2, ty + 8), label, fill=white, font=num_f)
+
+
+def _draw_era_file_diagram(draw: ImageDraw.Draw, x1: int, y1: int, x2: int, y2: int, teal, gold, white, muted):
+    """Draws an 835/ERA & 837 EDI file exchange flow diagram inside the given box."""
+    draw.rounded_rectangle([x1, y1, x2, y2], radius=12, fill=(13, 21, 38), outline=(42, 62, 96), width=2)
+    lbl_f = load_font(14, bold=True)
+    box_t_f = load_font(14, bold=True)
+    sub_f = load_font(12, bold=False)
+
+    draw.text((x1 + 16, y1 + 12), "EDI 837 / 835 ERA FILE & REMITTANCE DIAGRAM", fill=gold, font=lbl_f)
+
+    nodes = [
+        ("837P / 837D", "Claim File", teal),
+        ("Clearinghouse", "277CA Scrub", teal),
+        ("Payer Adjud.", "CLP / CAS", gold),
+        ("835 ERA", "Auto-Post", teal),
+    ]
+
+    pad_x = 18
+    gap_x = 22
+    usable_w = (x2 - x1) - pad_x * 2 - gap_x * (len(nodes) - 1)
+    nw = usable_w // len(nodes)
+    ny1 = y1 + 52
+    ny2 = y2 - 22
+    cy = (ny1 + ny2) // 2
+
+    for i, (top_txt, bot_txt, col) in enumerate(nodes):
+        nx1 = x1 + pad_x + i * (nw + gap_x)
+        nx2 = nx1 + nw
+        draw.rounded_rectangle([nx1, ny1, nx2, ny2], radius=10, fill=(22, 35, 58), outline=col, width=2)
+
+        w1 = _text_width(draw, top_txt, box_t_f)
+        w2 = _text_width(draw, bot_txt, sub_f)
+        draw.text((nx1 + (nw - w1) // 2, ny1 + 22), top_txt, fill=white, font=box_t_f)
+        draw.text((nx1 + (nw - w2) // 2, ny1 + 48), bot_txt, fill=muted, font=sub_f)
+
+        if i < len(nodes) - 1:
+            _draw_arrow_right(draw, nx2 + 3, nx2 + gap_x - 3, cy, col)
 
 
 def _render_detailed_rcm_infographic(data: dict, output_path: str) -> str:
     width, height = 1600, 900
-    bg_color = (9, 15, 28)          # Deep midnight navy
-    panel_bg = (17, 27, 46)        # Elevated slate card
-    panel_alt = (22, 35, 58)       # Highlighted sub-card
-    border_teal = (20, 184, 166)   # Teal accent
-    border_gold = (245, 158, 11)   # Gold/amber accent
-    border_coral = (244, 63, 94)   # Alert/denial accent
+    bg_color = (9, 15, 28)
+    panel_bg = (17, 27, 46)
+    panel_alt = (22, 35, 58)
+    border_teal = (20, 184, 166)
+    border_gold = (245, 158, 11)
+    border_coral = (244, 63, 94)
     text_white = (248, 250, 252)
     text_muted = (148, 163, 184)
     text_soft = (203, 213, 225)
@@ -90,109 +196,140 @@ def _render_detailed_rcm_infographic(data: dict, output_path: str) -> str:
     img = Image.new("RGB", (width, height), color=bg_color)
     draw = ImageDraw.Draw(img)
 
-    # Top accent strip
-    draw.rectangle([0, 0, width, 10], fill=border_teal)
+    # Top accent bar
+    draw.rectangle([0, 0, width // 2, 10], fill=border_teal)
     draw.rectangle([width // 2, 0, width, 10], fill=border_gold)
 
-    # Header block
-    kicker_f = load_font(16, bold=True)
-    title_f = load_font(34, bold=True)
-    sub_f = load_font(20, bold=False)
-    sec_h_f = load_font(19, bold=True)
-    step_t_f = load_font(18, bold=True)
-    body_f = load_font(16, bold=False)
-    small_f = load_font(15, bold=False)
-    brand_f = load_font(22, bold=True)
+    badge_f = load_font(15, bold=True)
+    title_f = load_font(32, bold=True)
+    sub_f = load_font(19, bold=False)
+    sec_h_f = load_font(18, bold=True)
+    step_t_f = load_font(17, bold=True)
+    body_f = load_font(15, bold=False)
+    small_f = load_font(14, bold=False)
+    brand_f = load_font(20, bold=True)
 
-    topic = data.get("topic", "Revenue Cycle Management")
-    subtitle = data.get("subtitle", "End-to-End Medical & Dental Billing Architecture")
+    topic = (data.get("topic") or "Revenue Cycle Management").strip()
+    subtitle = (data.get("subtitle") or "End-to-End Medical & Dental Billing Architecture").strip()
+    domain = (data.get("domain") or "").lower()
+    combined_text = f"{topic} {subtitle}".lower()
 
-    draw.rounded_rectangle([40, 26, 290, 56], radius=8, fill=panel_alt, outline=border_teal, width=2)
-    draw.text((54, 32), "RCM ARCHITECTURE GUIDE", fill=border_teal, font=kicker_f)
+    # Header
+    badge_txt = "RCM & BILLING VISUAL GUIDE"
+    badge_w = _text_width(draw, badge_txt, badge_f) + 28
+    draw.rounded_rectangle([40, 22, 40 + badge_w, 50], radius=8, fill=panel_alt, outline=border_teal, width=2)
+    draw.text((54, 28), badge_txt, fill=border_teal, font=badge_f)
 
-    draw.text((40, 66), topic[:52], fill=text_white, font=title_f)
-    draw.text((40, 110), subtitle[:85], fill=text_muted, font=sub_f)
+    title_lines = _wrap_to_width(draw, topic, title_f, width - 80)
+    draw.text((40, 58), title_lines[0] if title_lines else topic, fill=text_white, font=title_f)
 
-    # Divider line under header
-    draw.line([(40, 148), (width - 40, 148)], fill=(30, 41, 59), width=2)
+    sub_lines = _wrap_to_width(draw, subtitle, sub_f, width - 80)
+    draw.text((40, 98), sub_lines[0] if sub_lines else subtitle, fill=text_muted, font=sub_f)
 
-    # LEFT COLUMN (x: 40..780): 5-Step Sequential Workflow Diagram
-    left_x1, left_y1, left_x2, left_y2 = 40, 168, 780, 812
+    draw.line([(40, 134), (width - 40, 134)], fill=(30, 41, 59), width=2)
+
+    # LEFT COLUMN (x: 40..780, y: 150..816): 5-step process flow
+    left_x1, left_y1, left_x2, left_y2 = 40, 150, 780, 816
     draw.rounded_rectangle([left_x1, left_y1, left_x2, left_y2], radius=16, fill=panel_bg, outline=(36, 54, 84), width=2)
-    draw.text((64, 186), "01 / CORE OPERATIONAL WORKFLOW", fill=border_teal, font=sec_h_f)
+    draw.text((64, 166), "01 / OPERATIONAL FLOW DIAGRAM", fill=border_teal, font=sec_h_f)
 
     steps = data.get("workflow_steps", [])[:5]
     while len(steps) < 5:
-        steps.append({"step": f"Stage {len(steps) + 1}", "detail": "Verify accuracy, code rules, and payer compliance."})
+        steps.append({"step": f"Step {len(steps) + 1}", "detail": "Verify accuracy, codes, and payer rules."})
 
-    node_h = 84
-    node_gap = 22
-    cur_y = 224
+    node_h = 92
+    node_gap = 26
+    cur_y = 200
     for idx, st in enumerate(steps):
         ny2 = cur_y + node_h
         accent = border_gold if idx == len(steps) - 1 else border_teal
         draw.rounded_rectangle([64, cur_y, 756, ny2], radius=12, fill=panel_alt, outline=accent, width=2)
 
-        # Step badge
-        draw.rounded_rectangle([80, cur_y + 16, 132, ny2 - 16], radius=8, fill=accent)
-        draw.text((92, cur_y + 28), f"0{idx + 1}", fill=bg_color, font=step_t_f)
+        draw.rounded_rectangle([80, cur_y + 18, 134, ny2 - 18], radius=8, fill=accent)
+        num_str = f"0{idx + 1}"
+        num_w = _text_width(draw, num_str, step_t_f)
+        draw.text((80 + (54 - num_w) // 2, cur_y + 28), num_str, fill=bg_color, font=step_t_f)
 
-        st_title = str(st.get("step", ""))[:32]
-        st_detail = str(st.get("detail", ""))[:62]
-        draw.text((150, cur_y + 15), st_title, fill=text_white, font=step_t_f)
-        draw.text((150, cur_y + 44), st_detail, fill=text_soft, font=body_f)
+        st_title = " ".join(_wrap_to_width(draw, str(st.get("step", "")), step_t_f, 565)[:1])
+        st_detail = " ".join(_wrap_to_width(draw, str(st.get("detail", "")), body_f, 565)[:1])
+        draw.text((152, cur_y + 16), st_title, fill=text_white, font=step_t_f)
+        draw.text((152, cur_y + 46), st_detail, fill=text_soft, font=body_f)
 
         if idx < len(steps) - 1:
             _draw_arrow_down(draw, 410, ny2 + 2, ny2 + node_gap - 2, border_teal)
         cur_y = ny2 + node_gap
 
-    # RIGHT TOP PANEL (x: 804..1560, y: 168..515): Key Codes, Rules & Payer Matrix
-    rx1, ry1, rx2, ry2 = 804, 168, 1560, 515
+    # RIGHT TOP PANEL (x: 804..1560, y: 150..448): Visual Diagram + Reference Codes
+    rx1, ry1, rx2, ry2 = 804, 150, 1560, 448
     draw.rounded_rectangle([rx1, ry1, rx2, ry2], radius=16, fill=panel_bg, outline=(36, 54, 84), width=2)
-    draw.text((828, 186), "02 / QUICK REFERENCE & PAYER LOGIC", fill=border_gold, font=sec_h_f)
+    draw.text((828, 166), "02 / VISUAL DIAGRAM & KEY CODES", fill=border_gold, font=sec_h_f)
 
-    rows = data.get("reference_rows", [])[:5]
-    while len(rows) < 5:
-        rows.append("COB / 835 — Validate primary payment before secondary submission")
+    is_dental = domain == "dental" or any(k in combined_text for k in ("dental", "tooth", "cdt", "crown", "endodontic", "periodontal"))
+    if is_dental:
+        _draw_tooth_diagram(draw, 828, 198, 1536, 342, border_teal, border_gold, text_white, text_muted)
+    else:
+        _draw_era_file_diagram(draw, 828, 198, 1536, 342, border_teal, border_gold, text_white, text_muted)
 
-    row_y = 226
+    rows = data.get("reference_rows", [])[:3]
+    while len(rows) < 3:
+        rows.append("835 / CARC — Match payer adjustment codes to contract rules")
+    ref_y = 352
     for r_idx, row in enumerate(rows):
-        row_h = 48
-        draw.rounded_rectangle([828, row_y, 1536, row_y + row_h], radius=8, fill=panel_alt)
-        draw.rectangle([828, row_y, 836, row_y + row_h], fill=border_gold if r_idx % 2 == 0 else border_teal)
-        wrapped = textwrap.wrap(str(row), width=78)
-        draw.text((852, row_y + 14), wrapped[0] if wrapped else "", fill=text_white, font=body_f)
-        row_y += 56
+        wrapped = _wrap_to_width(draw, str(row), small_f, 690)
+        line_txt = wrapped[0] if wrapped else ""
+        col = border_gold if r_idx % 2 == 0 else border_teal
+        draw.text((832, ref_y + r_idx * 28), f"▸ {line_txt}", fill=text_white if r_idx == 0 else text_soft, font=small_f)
 
-    # RIGHT BOTTOM PANEL (x: 804..1560, y: 535..812): Denial Traps + Pro Tip
-    by1, by2 = 535, 812
+    # RIGHT BOTTOM PANEL (x: 804..1560, y: 466..816): Denial Traps & Pro Tip
+    by1, by2 = 466, 816
     draw.rounded_rectangle([rx1, by1, rx2, by2], radius=16, fill=panel_bg, outline=(36, 54, 84), width=2)
-    draw.text((828, 553), "03 / HIGH-RISK DENIAL TRAPS", fill=border_coral, font=sec_h_f)
+    draw.text((828, 482), "03 / DENIAL TRAPS & ACTION CHECKLIST", fill=border_coral, font=sec_h_f)
 
     traps = data.get("denial_traps", [])[:4]
     while len(traps) < 4:
-        traps.append("Missing eligibility proof or outdated payer rules")
+        traps.append("Incomplete COB or unverified eligibility before billing")
 
-    ty = 588
+    ty = 514
     for trap in traps:
-        t_lines = textwrap.wrap(f"• {trap}", width=76)
-        draw.text((832, ty), t_lines[0] if t_lines else "", fill=text_soft, font=small_f)
-        ty += 25
+        t_lines = _wrap_to_width(draw, str(trap), small_f, 675)
+        draw.text((834, ty), f"• {t_lines[0] if t_lines else ''}", fill=text_soft, font=small_f)
+        ty += 28
 
-    # Pro tip callout strip
-    draw.rounded_rectangle([828, 696, 1536, 792], radius=10, fill=(19, 50, 56), outline=border_teal, width=2)
-    draw.text((846, 706), "PRO TIP", fill=border_teal, font=kicker_f)
-    tip_lines = textwrap.wrap(data.get("pro_tip", "Audit front-end data before claims leave the queue."), width=74)
-    tip_y = 730
-    for line in tip_lines[:2]:
-        draw.text((846, tip_y), line, fill=text_white, font=small_f)
-        tip_y += 24
+    # Pro tip box inside right-bottom card
+    tip_y1 = 636
+    tip_y2 = 796
+    draw.rounded_rectangle([828, tip_y1, 1536, tip_y2], radius=12, fill=(18, 46, 54), outline=border_teal, width=2)
+    draw.text((848, tip_y1 + 14), "PRO TIP", fill=border_teal, font=badge_f)
 
-    # FOOTER BAR (y: 830..882)
-    draw.rounded_rectangle([40, 830, 1560, 882], radius=12, fill=panel_alt, outline=(36, 54, 84), width=2)
-    draw.text((64, 843), "MUHAMMAD ASIF", fill=border_gold, font=brand_f)
-    draw.text((255, 846), "Medical & Dental RCM / Billing Educator", fill=text_white, font=body_f)
-    draw.text((1120, 846), "Clean Claims  •  Faster Cashflow  •  Zero Guesswork", fill=border_teal, font=body_f)
+    tip_text = (data.get("pro_tip") or "Audit front-end eligibility and coding before claim submission.").strip()
+    tip_lines = _wrap_to_width(draw, tip_text, body_f, 665)
+    cur_tip_y = tip_y1 + 44
+    for line in tip_lines[:3]:
+        draw.text((848, cur_tip_y), line, fill=text_white, font=body_f)
+        cur_tip_y += 28
+
+    # FOOTER BAR (y: 832..884) with clean non-overlapping alignment
+    fy1, fy2 = 832, 884
+    draw.rounded_rectangle([40, fy1, 1560, fy2], radius=12, fill=panel_alt, outline=(36, 54, 84), width=2)
+
+    name_txt = "MUHAMMAD ASIF"
+    role_txt = "Medical & Dental RCM / Billing Educator"
+    tagline_txt = "Clean Claims  •  Faster Cashflow"
+
+    name_w = _text_width(draw, name_txt, brand_f)
+    role_w = _text_width(draw, role_txt, body_f)
+    tag_w = _text_width(draw, tagline_txt, body_f)
+
+    name_x = 64
+    sep_x = name_x + name_w + 18
+    role_x = sep_x + 18
+    tag_x = width - 64 - tag_w
+
+    draw.text((name_x, fy1 + 14), name_txt, fill=border_gold, font=brand_f)
+    draw.line([(sep_x, fy1 + 12), (sep_x, fy2 - 12)], fill=(71, 85, 105), width=2)
+    if role_x + role_w + 24 < tag_x:
+        draw.text((role_x, fy1 + 16), role_txt, fill=text_white, font=body_f)
+    draw.text((tag_x, fy1 + 16), tagline_txt, fill=border_teal, font=body_f)
 
     img.save(output_path, format="PNG")
     return output_path
@@ -207,9 +344,10 @@ def create_beautiful_image(data: dict, output_path: str = "billing_diagram.png")
 Create a sharp, high-resolution, professional LinkedIn infographic diagram for Medical & Dental RCM.
 Topic: {data.get('topic', 'RCM Billing Theory')} — {data.get('subtitle', '')}
 
-Visual layout:
-- Dark navy background (#090F1C) with structured cards, directional arrows, and clean teal (#14B8A6) and gold (#F59E0B) accents.
-- Multi-section layout showing step-by-step workflow, key codes/terms, and denial prevention rules with crisp, legible text.
+Requirements:
+- Clean dark navy background (#090F1C) with structured cards, arrows, and teal (#14B8A6) + gold (#F59E0B) accents.
+- Include clear diagrams (such as dental arch/quadrant diagram, 835/ERA remittance flow, or claim workflow)
+  with crisp, legible English labels and zero overlapping or cut-off text.
 - Footer credit: "MUHAMMAD ASIF | Medical & Dental RCM / Billing Educator".
 
 Details: {visual_prompt}
@@ -238,7 +376,7 @@ Details: {visual_prompt}
         except Exception as exc:
             print(f"[Image Model Error] {img_model}: {exc}")
 
-    print("Rendering structured multi-panel RCM architectural infographic.")
+    print("Rendering aligned multi-panel RCM diagram.")
     return _render_detailed_rcm_infographic(data, output_path)
 
 
@@ -301,7 +439,7 @@ def publish_to_linkedin(image_path: str, post_text: str) -> None:
         timeout=30,
     )
     post_res.raise_for_status()
-    print("Successfully published detailed visual RCM post to LinkedIn.")
+    print("Successfully published visual RCM post to LinkedIn.")
 
 
 def run():
