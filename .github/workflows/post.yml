@@ -1,3 +1,4 @@
+
 name: Post Billing Theory to LinkedIn
 
 on:
@@ -8,6 +9,7 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,9 +22,21 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-           - name: Run LinkedIn billing bot
-          env:
-            OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-            GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-            LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
-          run: python bot.py
+      - name: Run LinkedIn billing bot
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
+          OPENAI_TEXT_MODEL: ${{ vars.OPENAI_TEXT_MODEL }}
+          OPENAI_IMAGE_MODEL: ${{ vars.OPENAI_IMAGE_MODEL }}
+          LINKEDIN_VERSION: ${{ vars.LINKEDIN_VERSION }}
+          DRY_RUN: "true"
+        run: python bot.py
+
+      - name: Save generated infographic
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: billing-infographic-test
+          path: billing_diagram.png
+          if-no-files-found: ignore
+          retention-days: 7
