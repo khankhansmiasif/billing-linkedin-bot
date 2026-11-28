@@ -47,21 +47,26 @@ Return ONLY valid JSON with these exact keys:
 - "key_takeaways": array of 3 concise bullet strings (each max 10 words)
 - "linkedin_post": engaging LinkedIn post text (120-200 words, clear formatting, 3-5 relevant hashtags at the end)
 """
-    response = client.models.generate_content(
-        model="gemini-3.0-flash",
-        contents=prompt,
-    )
-    raw = (response.text or "").strip()
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL).strip()
-    return json.loads(raw)
+    for model_name in ("gemini-3.5-flash-lite", "gemini-3.8-flash"):
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+            )
+            raw = (response.text or "").strip()
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL).strip()
+            return json.loads(raw)
+        except Exception:
+            if model_name == "gemini-3.8-flash":
+                raise
 
 
 def create_card_image(data: dict, output_path: str = "billing_card.png") -> str:
     width, height = 1200, 628
-    bg_color = (15, 23, 42)       # Deep slate-blue
-    accent_color = (20, 184, 166) # Teal
-    text_color = (248, 250, 252)  # Crisp off-white
-    muted_color = (148, 163, 184) # Slate gray
+    bg_color = (15, 23, 42)        # Deep slate-blue
+    accent_color = (20, 184, 166)  # Teal
+    text_color = (248, 250, 252)   # Crisp off-white
+    muted_color = (148, 163, 184)  # Slate gray
 
     img = Image.new("RGB", (width, height), color=bg_color)
     draw = ImageDraw.Draw(img)
