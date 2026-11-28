@@ -107,37 +107,24 @@ def create_card_image(data: dict, output_path: str = "billing_card.png") -> str:
 
 def publish_to_linkedin(image_path: str, post_text: str) -> None:
     person_urn = get_person_urn()
-    headers = {
+    rest_headers = {
         "Authorization": f"Bearer {LINKEDIN_ACCESS_TOKEN}",
         "Content-Type": "application/json",
         "X-Restli-Protocol-Version": "2.0.0",
+        "Linkedin-Version": "202611",
     }
 
-    register_payload = {
-        "registerUploadRequest": {
-            "recipes": ["urn:li:digitalmediaRecipe:feedshare-image"],
-            "owner": person_urn,
-            "serviceRelationships": [
-                {
-                    "identifier": "urn:li:userGeneratedContent",
-                    "relationshipType": "IMPLICIT_BINDING",
-                }
-            ],
-        }
-    }
-    reg_res = requests.post(
-        "https://api.linkedin.com/v2/assets?action=registerUpload",
-        headers=headers,
-        json=register_payload,
+    init_res = requests.post(
+        "https://api.linkedin.com/rest/images?action=initializeUpload",
+        headers=rest_headers,
+        json={"initializeUploadRequest": {"owner": person_urn}},
         timeout=30,
     )
-    reg_res.raise_for_status()
-    reg_data = reg_res.json()
+    init_res.raise_for_status()
+    init_data = init_res.json()["value"]
 
-    upload_url = reg_data["value"]["uploadMechanism"][
-        "com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest"
-    ]["uploadUrl"]
-    asset_urn = reg_data["value"]["asset"]
+    upload_url = init_data["uploadUrl"]
+    image_urn = init_data["image"]
 
     with open(image_path, "rb") as f:
         upload_res = requests.put(
@@ -153,27 +140,26 @@ def publish_to_linkedin(image_path: str, post_text: str) -> None:
 
     post_payload = {
         "author": person_urn,
-        "lifecycleState": "PUBLISHED",
-        "specificContent": {
-            "com.linkedin.ugc.ShareContent": {
-                "shareCommentary": {"text": post_text},
-                "shareMediaCategory": "IMAGE",
-                "media": [
-                    {
-                        "status": "READY",
-                        "description": {"text": "RCM & Billing Educational Card"},
-                        "media": asset_urn,
-                        "title": {"text": "Billing Theory Card"},
-                    }
-                ],
+        "commentary": post_text,
+        "visibility": "PUBLIC",
+        "distribution": {
+            "feedDistribution": "MAIN_FEED",
+            "targetEntities": [],
+            "thirdPartyDistributionChannels": [],
+        },
+        "content": {
+            "media": {
+                "title": "Billing Theory Card",
+                "id": image_urn,
             }
         },
-        "visibility": {"com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"},
+        "lifecycleState": "PUBLISHED",
+        "isReshareDisabledByAuthor": False,
     }
 
     post_res = requests.post(
-        "https://api.linkedin.com/v2/ugcPosts",
-        headers=headers,
+        "https://api.linkedin.com/rest/posts",
+        headers=rest_headers,
         json=post_payload,
         timeout=30,
     )
